@@ -1,0 +1,11 @@
+# Binary
+tofu-run
+*.exe
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
