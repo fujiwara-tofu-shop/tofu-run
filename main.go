@@ -15,13 +15,15 @@ const (
 	trackWidth  = 40
 	trackHeight = 20
 	carWidth    = 5
+	roadWidth   = 20
 )
 
 // Styles
 var (
 	carStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6600")).Bold(true)
 	roadStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#444444"))
-	guardrailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#888888"))
+	guardrailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFF00"))
+	offroadStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#225522"))
 	tofuGoodStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00"))
 	tofuBadStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF0000"))
 	titleStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFFF00")).Bold(true)
@@ -29,40 +31,46 @@ var (
 )
 
 type model struct {
-	carX         int     // Car position (0 to trackWidth - carWidth)
-	tofu         float64 // Tofu integrity (0-100)
-	speed        float64 // Current speed
-	distance     float64 // Distance traveled
-	trackOffset  int     // For scrolling effect
-	curves       []int   // Track curve values (-2 to +2)
-	drifting     bool
-	gameOver     bool
-	score        int
-	eurobeat     int // Eurobeat intensity (0-3)
-	lastUpdate   time.Time
+	carX        int     // Car position (0 to trackWidth)
+	tofu        float64 // Tofu integrity (0-100)
+	speed       float64 // Current speed
+	distance    float64 // Distance traveled
+	trackOffset int     // For scrolling effect
+	curves      []int   // Track curve offsets per row
+	drifting    bool
+	gameOver    bool
+	score       int
+	eurobeat    int // Eurobeat intensity (0-3)
 }
 
 type tickMsg time.Time
 
 func tick() tea.Cmd {
-	return tea.Tick(time.Millisecond*50, func(t time.Time) tea.Msg {
+	return tea.Tick(time.Millisecond*80, func(t time.Time) tea.Msg {
 		return tickMsg(t)
 	})
 }
 
 func initialModel() model {
-	curves := make([]int, trackHeight+10)
+	curves := make([]int, trackHeight+20)
+	center := 0
 	for i := range curves {
-		curves[i] = rand.Intn(5) - 2 // -2 to +2
+		// Gradual curves
+		center += rand.Intn(3) - 1
+		if center > 8 {
+			center = 8
+		}
+		if center < -8 {
+			center = -8
+		}
+		curves[i] = center
 	}
-	
+
 	return model{
-		carX:       trackWidth / 2,
-		tofu:       100,
-		speed:      1.0,
-		distance:   0,
-		curves:     curves,
-		lastUpdate: time.Now(),
+		carX:   trackWidth / 2,
+		tofu:   100,
+		speed:  1.0,
+		curves: curves,
 	}
 }
 
@@ -84,23 +92,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		switch msg.String() {
-		case "left", "a":
-			m.carX -= 2
-			if m.carX < 0 {
-				m.carX = 0
+		case "left", "a", "h":
+			m.carX -= 3
+			if m.carX < 2 {
+				m.carX = 2
 			}
-		case "right", "d":
-			m.carX += 2
-			if m.carX > trackWidth-carWidth {
-				m.carX = trackWidth - carWidth
+		case "right", "d", "l":
+			m.carX += 3
+			if m.carX > trackWidth-3 {
+				m.carX = trackWidth - 3
 			}
-		case "up", "w":
-			m.speed += 0.2
+		case "up", "w", "k":
+			m.speed += 0.3
 			if m.speed > 3.0 {
 				m.speed = 3.0
 			}
-		case "down", "s":
-			m.speed -= 0.2
+		case "down", "s", "j":
+			m.speed -= 0.3
 			if m.speed < 0.5 {
 				m.speed = 0.5
 			}
@@ -116,45 +124,57 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Update game state
-		m.distance += m.speed
+		m.distance += m.speed * 2
 		m.trackOffset++
 
 		// Generate new curve section
-		if m.trackOffset%3 == 0 {
-			newCurve := rand.Intn(5) - 2
+		if m.trackOffset%2 == 0 {
+			last := m.curves[len(m.curves)-1]
+			newCurve := last + rand.Intn(3) - 1
+			if newCurve > 8 {
+				newCurve = 8
+			}
+			if newCurve < -8 {
+				newCurve = -8
+			}
 			m.curves = append(m.curves[1:], newCurve)
 		}
 
-		// Calculate track center based on curves
-		trackCenter := trackWidth / 2
-		for i := 0; i < 5; i++ {
-			trackCenter += m.curves[i]
-		}
+		// Get road position at car's row
+		curveAtCar := m.curves[trackHeight-3]
+		roadCenter := trackWidth/2 + curveAtCar
+		roadLeft := roadCenter - roadWidth/2
+		roadRight := roadCenter + roadWidth/2
 
 		// Check if car is on road
-		roadLeft := trackCenter - 12
-		roadRight := trackCenter + 12
-		carCenter := m.carX + carWidth/2
+		carLeft := m.carX - 2
+		carRight := m.carX + 2
 
-		// Tofu damage based on position and speed
-		if carCenter < roadLeft+3 || carCenter > roadRight-3 {
-			// Near edge - tofu damage
-			damage := m.speed * 0.5
+		// Tofu damage based on position
+		if carLeft < roadLeft || carRight > roadRight {
+			// Off road - heavy damage
+			damage := m.speed * 1.5
 			if m.drifting {
-				damage *= 0.3 // Drifting reduces damage
+				damage *= 0.5
 			}
 			m.tofu -= damage
+		} else if carLeft < roadLeft+3 || carRight > roadRight-3 {
+			// Near edge - light damage
+			damage := m.speed * 0.3
+			if m.drifting {
+				damage *= 0.3
+			}
+			m.tofu -= damage
+		} else {
+			// Safe - recover slowly
+			if m.tofu < 100 {
+				m.tofu += 0.1
+			}
 		}
 
-		// Collision with guardrail
-		if carCenter < roadLeft || carCenter > roadRight {
-			m.tofu -= m.speed * 2
-			m.speed *= 0.8
-		}
-
-		// Natural tofu stabilization
-		if m.tofu < 100 && carCenter > roadLeft+5 && carCenter < roadRight-5 {
-			m.tofu += 0.1
+		// Clamp tofu
+		if m.tofu > 100 {
+			m.tofu = 100
 		}
 
 		// Update eurobeat intensity based on speed
@@ -185,99 +205,82 @@ func (m model) View() string {
 	var s strings.Builder
 
 	// Title
-	s.WriteString(titleStyle.Render("  🚗 TOFU RUN - Mt. Akina 🗻"))
 	s.WriteString("\n")
+	s.WriteString(titleStyle.Render("    🚗 TOFU RUN - Mt. Akina 🗻"))
+	s.WriteString("\n\n")
 
 	// Eurobeat indicator
-	euroText := ""
 	switch m.eurobeat {
 	case 1:
-		euroText = "♪ eurobeat ♪"
+		s.WriteString("    ♪ eurobeat ♪\n")
 	case 2:
-		euroText = "♫ EUROBEAT ♫"
+		s.WriteString("    ♫ EUROBEAT ♫\n")
 	case 3:
-		euroText = euroStyle.Render("🔥 EUROBEAT INTENSIFIES 🔥")
-	}
-	if euroText != "" {
-		s.WriteString(fmt.Sprintf("  %s\n", euroText))
-	} else {
+		s.WriteString(euroStyle.Render("    🔥 EUROBEAT INTENSIFIES 🔥"))
+		s.WriteString("\n")
+	default:
 		s.WriteString("\n")
 	}
 
 	// Stats bar
 	tofuBar := renderBar(int(m.tofu), 100, 20)
-	tofuStyle := tofuGoodStyle
+	tofuColor := tofuGoodStyle
 	if m.tofu < 30 {
-		tofuStyle = tofuBadStyle
+		tofuColor = tofuBadStyle
 	}
-	s.WriteString(fmt.Sprintf("  Tofu: %s %.0f%%\n", tofuStyle.Render(tofuBar), m.tofu))
-	s.WriteString(fmt.Sprintf("  Speed: %.1f | Distance: %.0fm\n", m.speed, m.distance))
-	s.WriteString("\n")
+	s.WriteString(fmt.Sprintf("    Tofu: %s %.0f%%\n", tofuColor.Render(tofuBar), m.tofu))
+	s.WriteString(fmt.Sprintf("    Speed: %.1f | Distance: %.0fm", m.speed, m.distance))
+	if m.drifting {
+		s.WriteString(euroStyle.Render(" [DRIFT]"))
+	}
+	s.WriteString("\n\n")
 
 	// Render track
+	carRow := trackHeight - 3
+
 	for row := 0; row < trackHeight; row++ {
-		// Calculate road position for this row
-		trackCenter := trackWidth / 2
-		for i := 0; i < row/2 && i < len(m.curves); i++ {
-			trackCenter += m.curves[i]
-		}
+		curveOffset := m.curves[row]
+		roadCenter := trackWidth/2 + curveOffset
+		roadLeft := roadCenter - roadWidth/2
+		roadRight := roadCenter + roadWidth/2
 
-		roadLeft := trackCenter - 12
-		roadRight := trackCenter + 12
-
-		var line strings.Builder
-		line.WriteString("  ") // Padding
+		s.WriteString("    ") // Left padding
 
 		for col := 0; col < trackWidth; col++ {
+			// Check if car is here
+			if row == carRow && col >= m.carX-2 && col <= m.carX+2 {
+				carPart := col - (m.carX - 2)
+				carChars := []string{"[", "▄", "█", "▄", "]"}
+				s.WriteString(carStyle.Render(carChars[carPart]))
+				continue
+			}
+
+			// Draw track
 			if col == roadLeft || col == roadRight {
-				// Guardrail
-				line.WriteString(guardrailStyle.Render("║"))
+				s.WriteString(guardrailStyle.Render("│"))
 			} else if col > roadLeft && col < roadRight {
-				// Road
-				if col == trackCenter && row%2 == 0 {
-					line.WriteString(roadStyle.Render("┊"))
+				// Road surface
+				if col == roadCenter && (row+m.trackOffset)%3 == 0 {
+					s.WriteString(roadStyle.Render("┊"))
 				} else {
-					line.WriteString(" ")
+					s.WriteString(" ")
 				}
 			} else {
 				// Off-road
-				line.WriteString(roadStyle.Render("░"))
+				s.WriteString(offroadStyle.Render("▒"))
 			}
-		}
-
-		// Draw car on bottom rows
-		if row == trackHeight-2 {
-			lineStr := line.String()
-			carPos := m.carX + 2 // Account for padding
-			car := carStyle.Render("[▄█▄]")
-			
-			// Insert car into line
-			if carPos >= 0 && carPos < len(lineStr)-carWidth {
-				s.WriteString(lineStr[:carPos])
-				s.WriteString(car)
-				s.WriteString(lineStr[carPos+carWidth:])
-			} else {
-				s.WriteString(lineStr)
-			}
-		} else {
-			s.WriteString(line.String())
 		}
 		s.WriteString("\n")
 	}
 
-	// Controls
+	// Controls / Game over
 	s.WriteString("\n")
 	if m.gameOver {
-		s.WriteString(tofuBadStyle.Render("  💥 TOFU DESTROYED! 💥\n"))
-		s.WriteString(fmt.Sprintf("  Final Score: %d meters\n", m.score))
-		s.WriteString("  [R] Restart | [Q] Quit\n")
+		s.WriteString(tofuBadStyle.Render("    💥 TOFU DESTROYED! 💥\n"))
+		s.WriteString(fmt.Sprintf("    Final Score: %d meters\n\n", m.score))
+		s.WriteString("    [R] Restart | [Q] Quit\n")
 	} else {
-		if m.drifting {
-			s.WriteString(euroStyle.Render("  [DRIFTING]"))
-		} else {
-			s.WriteString("  ")
-		}
-		s.WriteString(" ← → Steer | ↑↓ Speed | SPACE Drift | Q Quit\n")
+		s.WriteString("    ← → Steer | ↑↓ Speed | SPACE Drift | Q Quit\n")
 	}
 
 	return s.String()
@@ -296,7 +299,7 @@ func renderBar(value, max, width int) string {
 
 func main() {
 	rand.Seed(time.Now().UnixNano())
-	
+
 	p := tea.NewProgram(initialModel(), tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Printf("Error: %v", err)
